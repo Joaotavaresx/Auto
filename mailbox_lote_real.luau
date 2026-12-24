@@ -1,11 +1,8 @@
 -- PET SIMULATOR 99 / PROJECT REAL E EXECUTORES COMPATIVEIS
--- Edite somente LOTE_ID e PEDIDOS. Execute dentro do jogo.
--- Use um LOTE_ID novo a cada rodada. O executor grava o progresso deste lote.
+-- Edite PEDIDOS. Cada execucao tenta enviar todos os pedidos novamente.
 
-local LOTE_ID = "rodada-001"
 local PEDIDOS = [[
 MonarkyBr 100b de gems
- 
 ]]
 
 -- Se faltar saldo, envia o maximo possivel depois de reservar a taxa.
@@ -16,23 +13,13 @@ repeat task.wait() until game:IsLoaded()
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local HttpService = game:GetService("HttpService")
 local Library = ReplicatedStorage:WaitForChild("Library")
 local Network = require(Library.Client.Network)
 local CurrencyCmds = require(Library.Client.CurrencyCmds)
-local localPlayer = Players.LocalPlayer
 
 local ambiente = type(getgenv) == "function" and getgenv() or _G
-if ambiente.PS99MailboxRegistroIncerto then
-	warn("Ha um envio confirmado sem registro salvo. Confira o historico do Mailbox antes de executar outro lote.")
-	return
-end
-if ambiente.PS99MailboxFila and ambiente.PS99MailboxFila.rodando then
-	warn("A fila do painel ainda esta enviando. Aguarde ela parar antes de executar este lote.")
-	return
-end
-if ambiente.PS99MailboxLoteRodando then
-	warn("Um lote ja esta em execucao nesta sessao.")
+if ambiente.PS99MailboxRodando then
+	warn("Um envio ja esta em andamento nesta sessao.")
 	return
 end
 
@@ -57,7 +44,7 @@ local function lerPedidos()
 			table.insert(pedidos, interpretar(linha))
 		end
 	end
-	assert(#pedidos > 0, "O bloco PEDIDOS esta vazio. Remova -- do inicio das linhas que deseja enviar.")
+	assert(#pedidos > 0, "O bloco PEDIDOS esta vazio")
 	return pedidos
 end
 
@@ -97,100 +84,52 @@ local function enviar(nome, quantidade, item)
 	return false, "Numero de tentativas esgotado"
 end
 
-local function executarLote()
-	assert(LOTE_ID:match("^[%w_%-]+$"), "LOTE_ID deve conter apenas letras, numeros, _ ou -")
-	assert(type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function",
-		"Este script precisa das funcoes de arquivo do Project Real")
+local function executar()
 	local pedidos = lerPedidos()
-	local partes = {}
-	for _, pedido in ipairs(pedidos) do
-		table.insert(partes, pedido.nome:lower() .. "|" .. string.format("%.0f", pedido.gemas))
-	end
-	local assinatura = table.concat(partes, "\n")
-	if type(isfolder) == "function" and not isfolder("ps99_mail_lotes") then
-		assert(type(makefolder) == "function", "O executor nao consegue criar a pasta de progresso")
-		makefolder("ps99_mail_lotes")
-	end
-	local caminho = "ps99_mail_lotes/" .. LOTE_ID .. ".json"
-	local function salvar(registro)
-		local conteudo = HttpService:JSONEncode(registro)
-		local ultimoErro
-		for tentativa = 1, 3 do
-			local ok, erro = pcall(writefile, caminho, conteudo)
-			if ok then return end
-			ultimoErro = erro
-			task.wait(0.3)
-		end
-		error("Falha ao gravar o progresso: " .. tostring(ultimoErro))
-	end
-	local progresso
-	if isfile(caminho) then
-		progresso = HttpService:JSONDecode(readfile(caminho))
-		assert(progresso.assinatura == assinatura,
-			"Este LOTE_ID ja foi usado com outra lista. Altere LOTE_ID para uma nova rodada.")
-	else
-		progresso = { assinatura = assinatura, enviados = {} }
-		for i = 1, #pedidos do progresso.enviados[i] = 0 end
-		salvar(progresso)
-	end
-
-	print(string.format("Lote %s: %d pedido(s). Registro: %s", LOTE_ID, #pedidos, caminho))
+	print(string.format("Iniciando %d pedido(s). Esta execucao nao usa registro de rodadas.", #pedidos))
 	for i, pedido in ipairs(pedidos) do
-		local jaEnviado = tonumber(progresso.enviados[i]) or 0
-		assert(jaEnviado >= 0 and jaEnviado <= pedido.gemas, "Registro invalido no pedido " .. i)
-		local restante = pedido.gemas - jaEnviado
-		if restante > 0 then
-			local nomeOk, userId = pcall(Players.GetUserIdFromNameAsync, Players, pedido.nome)
-			if not nomeOk or type(userId) ~= "number" then
-				warn("Lote parado: nick nao encontrado: " .. pedido.nome)
-				return
-			end
-			local item = CurrencyCmds.GetItem("Diamonds")
-			if not item then warn("Lote parado: gemas nao encontradas no inventario"); return end
-			local saldoOk, saldo = pcall(function() return item:GetAmount() end)
-			if not saldoOk or type(saldo) ~= "number" then
-				warn("Lote parado: nao foi possivel consultar o saldo")
-				return
-			end
-			local taxaOk, taxa = pcall(calcularTaxa)
-			if not taxaOk or type(taxa) ~= "number" then
-				warn("Lote parado: nao foi possivel calcular a taxa: " .. tostring(taxa))
-				return
-			end
-			local disponivel = math.floor(saldo - taxa)
-			local quantidade = ENVIAR_PARCIAL and math.min(restante, disponivel) or restante
-			if quantidade <= 0 or quantidade > disponivel then
-				warn(string.format("Lote parado em %s: saldo %.0f, taxa %.0f, faltam %.0f", pedido.nome, saldo, taxa, restante))
-				return
-			end
-			local ok, motivo = enviar(pedido.nome, quantidade, item)
-			if not ok then
-				warn(string.format("Lote parado em %s: %s", pedido.nome, motivo))
-				return
-			end
-			progresso.enviados[i] = jaEnviado + quantidade
-			local gravou, erroGravacao = pcall(salvar, progresso)
-			if not gravou then
-				ambiente.PS99MailboxRegistroIncerto = { lote = LOTE_ID, indice = i, nome = pedido.nome, quantidade = quantidade }
-				error("Envio confirmado, mas o registro nao foi salvo: " .. tostring(erroGravacao))
-			end
-			print(string.format("CONFIRMADO %d/%d: %s recebeu %.0f gems; faltam %.0f", i, #pedidos,
-				pedido.nome, quantidade, pedido.gemas - progresso.enviados[i]))
-			if progresso.enviados[i] < pedido.gemas then
-				print("Lote pausado apos envio parcial. Execute novamente quando houver mais gemas.")
-				return
-			end
-			task.wait(INTERVALO_ENTRE_ENVIOS)
-		else
-			print(string.format("JA ENVIADO %d/%d: %s", i, #pedidos, pedido.nome))
+		local nomeOk, userId = pcall(Players.GetUserIdFromNameAsync, Players, pedido.nome)
+		if not nomeOk or type(userId) ~= "number" then
+			warn("Fila parada: nick nao encontrado: " .. pedido.nome)
+			return
 		end
+		local item = CurrencyCmds.GetItem("Diamonds")
+		if not item then warn("Fila parada: gemas nao encontradas no inventario"); return end
+		local saldoOk, saldo = pcall(function() return item:GetAmount() end)
+		if not saldoOk or type(saldo) ~= "number" then
+			warn("Fila parada: nao foi possivel consultar o saldo")
+			return
+		end
+		local taxaOk, taxa = pcall(calcularTaxa)
+		if not taxaOk or type(taxa) ~= "number" then
+			warn("Fila parada: nao foi possivel calcular a taxa: " .. tostring(taxa))
+			return
+		end
+		local disponivel = math.floor(saldo - taxa)
+		local quantidade = ENVIAR_PARCIAL and math.min(pedido.gemas, disponivel) or pedido.gemas
+		if quantidade <= 0 or quantidade > disponivel then
+			warn(string.format("Fila parada em %s: saldo %.0f, taxa %.0f, pedido %.0f", pedido.nome, saldo, taxa, pedido.gemas))
+			return
+		end
+		local ok, motivo = enviar(pedido.nome, quantidade, item)
+		if not ok then
+			warn(string.format("Fila parada em %s: %s", pedido.nome, motivo))
+			return
+		end
+		print(string.format("CONFIRMADO %d/%d: %s recebeu %.0f gems; faltaram %.0f neste pedido", i, #pedidos,
+			pedido.nome, quantidade, pedido.gemas - quantidade))
+		if quantidade < pedido.gemas then
+			print("Fila parada apos envio parcial. A proxima execucao comecara a lista do inicio.")
+			return
+		end
+		if i < #pedidos then task.wait(INTERVALO_ENTRE_ENVIOS) end
 	end
-	print("Lote concluido. Todos os pedidos foram enviados. Para uma nova rodada, altere LOTE_ID (ex.: rodada-002).")
+	print("Fila concluida. Nova execucao enviara os pedidos novamente.")
 end
 
-ambiente.PS99MailboxLoteRodando = true
+ambiente.PS99MailboxRodando = true
 task.spawn(function()
-	local ok, erro = pcall(executarLote)
-	ambiente.PS99MailboxLoteRodando = false
-	if not ok then warn("Lote interrompido: " .. tostring(erro)) end
+	local ok, erro = pcall(executar)
+	ambiente.PS99MailboxRodando = false
+	if not ok then warn("Fila interrompida: " .. tostring(erro)) end
 end)
