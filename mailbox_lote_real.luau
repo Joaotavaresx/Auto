@@ -4,7 +4,7 @@
 
 local LOTE_ID = "rodada-005"
 local PEDIDOS = [[
-jullyegames 12m de gems
+jullyegames 13m de gems
  
 ]]
 
