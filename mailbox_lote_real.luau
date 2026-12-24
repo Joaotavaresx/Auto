@@ -2,7 +2,7 @@
 -- Edite somente LOTE_ID e PEDIDOS. Execute dentro do jogo.
 -- Use um LOTE_ID novo a cada rodada. O executor grava o progresso deste lote.
 
-local LOTE_ID = "rodada-005"
+local LOTE_ID = "rodada-006"
 local PEDIDOS = [[
 jullyegames 13m de gems
  
